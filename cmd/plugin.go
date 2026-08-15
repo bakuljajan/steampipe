@@ -16,6 +16,7 @@ import (
 	pconstants "github.com/turbot/pipe-fittings/v2/constants"
 	"github.com/turbot/pipe-fittings/v2/contexthelpers"
 	perror_helpers "github.com/turbot/pipe-fittings/v2/error_helpers"
+	"github.com/turbot/pipe-fittings/v2/modconfig"
 	putils "github.com/turbot/pipe-fittings/v2/ociinstaller"
 	pplugin "github.com/turbot/pipe-fittings/v2/plugin"
 	"github.com/turbot/pipe-fittings/v2/querydisplay"
@@ -24,7 +25,6 @@ import (
 	"github.com/turbot/steampipe-plugin-sdk/v6/sperr"
 	"github.com/turbot/steampipe/v2/pkg/cmdconfig"
 	"github.com/turbot/steampipe/v2/pkg/constants"
-	"github.com/turbot/steampipe/v2/pkg/db/db_local"
 	"github.com/turbot/steampipe/v2/pkg/error_helpers"
 	"github.com/turbot/steampipe/v2/pkg/installationstate"
 	"github.com/turbot/steampipe/v2/pkg/ociinstaller"
@@ -593,7 +593,7 @@ func installPlugin(ctx context.Context, resolvedPlugin pplugin.ResolvedPluginVer
 			bar.Incr()
 		}
 	}()
-	
+
 	skipConfig := viper.GetBool(pconstants.ArgSkipConfig)
 	// we should never install the config file for plugin updates; config files should only be installed during plugin install
 	if isUpdate {
@@ -883,6 +883,14 @@ func getPluginList(ctx context.Context) (pluginList []plugin.PluginListItem, fai
 	return pluginList, failedPluginMap, missingPluginMap, res
 }
 
+// getPluginConnectionMap builds the map of plugin image ref -> connections directly from the
+// parsed HCL config.
+//
+// NOTE: this repo no longer runs a Postgres-backed connection-state table, so there is no
+// tracked "plugin failed to start" / "plugin not installed" state for a connection to report -
+// failedPluginMap and missingPluginMap are always empty. They are kept in the return signature
+// (and threaded through the table/JSON list output) so a future connection-health check can
+// populate them without another signature change.
 func getPluginConnectionMap(ctx context.Context) (pluginConnectionMap, failedPluginMap, missingPluginMap map[string][]plugin.PluginConnection, res perror_helpers.ErrorAndWarnings) {
 	utils.LogTime("cmd.getPluginConnectionMap start")
 	defer utils.LogTime("cmd.getPluginConnectionMap end")
@@ -891,61 +899,17 @@ func getPluginConnectionMap(ctx context.Context) (pluginConnectionMap, failedPlu
 
 	res = perror_helpers.ErrorAndWarnings{}
 
-	connectionStateMap, stateRes := getConnectionState(ctx)
-	res.Merge(stateRes)
-	if res.Error != nil {
-		return nil, nil, nil, res
-	}
-
-	// create the map of failed/missing plugins and available/loaded plugins
 	failedPluginMap = map[string][]plugin.PluginConnection{}
 	missingPluginMap = map[string][]plugin.PluginConnection{}
 	pluginConnectionMap = make(map[string][]plugin.PluginConnection)
 
-	for _, state := range connectionStateMap {
-		connection, ok := steampipeconfig.GlobalConfig.Connections[state.ConnectionName]
-		if !ok {
+	for _, connection := range steampipeconfig.GlobalConfig.Connections {
+		if connection.Type == modconfig.ConnectionTypeAggregator {
+			// aggregators have no plugin process of their own - they only reference children
 			continue
 		}
-
-		if state.State == constants.ConnectionStateError && state.Error() == pconstants.ConnectionErrorPluginFailedToStart {
-			failedPluginMap[state.Plugin] = append(failedPluginMap[state.Plugin], connection)
-		} else if state.State == constants.ConnectionStateError && state.Error() == pconstants.ConnectionErrorPluginNotInstalled {
-			missingPluginMap[state.Plugin] = append(missingPluginMap[state.Plugin], connection)
-		}
-
-		pluginConnectionMap[state.Plugin] = append(pluginConnectionMap[state.Plugin], connection)
+		pluginConnectionMap[connection.Plugin] = append(pluginConnectionMap[connection.Plugin], connection)
 	}
 
 	return pluginConnectionMap, failedPluginMap, missingPluginMap, res
-}
-
-// load the connection state, waiting until all connections are loaded
-func getConnectionState(ctx context.Context) (steampipeconfig.ConnectionStateMap, perror_helpers.ErrorAndWarnings) {
-	utils.LogTime("cmd.getConnectionState start")
-	defer utils.LogTime("cmd.getConnectionState end")
-
-	// start service
-	client, res := db_local.GetLocalClient(ctx, constants.InvokerPlugin)
-	if res.Error != nil {
-		return nil, res
-	}
-	defer client.Close(ctx)
-
-	conn, err := client.AcquireManagementConnection(ctx)
-	if err != nil {
-		res.Error = err
-		return nil, res
-	}
-	defer conn.Release()
-
-	// load connection state
-	statushooks.SetStatus(ctx, "Loading connection state")
-	connectionStateMap, err := steampipeconfig.LoadConnectionState(ctx, conn.Conn(), steampipeconfig.WithWaitUntilReady())
-	if err != nil {
-		res.Error = err
-		return nil, res
-	}
-
-	return connectionStateMap, res
 }
