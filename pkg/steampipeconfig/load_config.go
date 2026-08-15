@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -30,7 +31,6 @@ import (
 	"github.com/turbot/pipe-fittings/v2/workspace_profile"
 	"github.com/turbot/steampipe-plugin-sdk/v6/sperr"
 	"github.com/turbot/steampipe/v2/pkg/constants"
-	"github.com/turbot/steampipe/v2/pkg/db/db_common"
 	"github.com/turbot/steampipe/v2/pkg/error_helpers"
 	"github.com/turbot/steampipe/v2/pkg/filepaths"
 	"github.com/turbot/steampipe/v2/pkg/options"
@@ -292,7 +292,7 @@ func loadConfig(ctx context.Context, configFolder string, steampipeConfig *Steam
 				err := getDuplicateConnectionError(existingConnection, connection)
 				return perror_helpers.NewErrorsAndWarning(err)
 			}
-			if ok, errorMessage := db_common.IsSchemaNameValid(connection.Name); !ok {
+			if ok, errorMessage := isSchemaNameValid(connection.Name); !ok {
 				return perror_helpers.NewErrorsAndWarning(sperr.New("invalid connection name: '%s' in '%s'. %s ", connection.Name, block.TypeRange.Filename, errorMessage))
 			}
 			steampipeConfig.Connections[connection.Name] = connection
@@ -386,3 +386,29 @@ func SteampipeOptionsBlockMapping(block *hcl.Block) (poptions.Options, hcl.Diagn
 		return nil, diags
 	}
 }
+
+// isSchemaNameValid validates a connection name against the naming rules connection names have
+// always been held to (they still become plugin schema/connection identifiers downstream).
+// Inlined from the now-removed pkg/db/db_common.IsSchemaNameValid.
+func isSchemaNameValid(name string) (bool, string) {
+	if len(strings.TrimSpace(name)) == 0 {
+		return false, "Schema name cannot be blank."
+	}
+	if strings.Contains(name, " ") || strings.Contains(name, "-") {
+		return false, "Schema name should not contain whitespaces or dashes."
+	}
+	if strings.HasPrefix(name, "pg_") {
+		return false, "Schema name should not start with `pg_`"
+	}
+	// as per https://www.postgresql.org/docs/9.2/sql-syntax-lexical.html#SQL-SYNTAX-IDENTIFIERS
+	// not allowing $ sign, since it is not allowed in standard sql
+	if !schemaNameRegex.MatchString(name) {
+		return false, "Schema name string contains invalid pattern."
+	}
+	if len(name) > 63 {
+		return false, "Schema name length should not exceed 63 characters."
+	}
+	return true, ""
+}
+
+var schemaNameRegex = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*`)

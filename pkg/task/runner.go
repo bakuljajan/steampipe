@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -12,12 +13,44 @@ import (
 	"github.com/turbot/go-kit/files"
 	"github.com/turbot/pipe-fittings/v2/plugin"
 	"github.com/turbot/pipe-fittings/v2/utils"
-	"github.com/turbot/steampipe/v2/pkg/db/db_local"
 	"github.com/turbot/steampipe/v2/pkg/error_helpers"
 	"github.com/turbot/steampipe/v2/pkg/filepaths"
 	"github.com/turbot/steampipe/v2/pkg/installationstate"
 	"github.com/turbot/steampipe/v2/pkg/steampipeconfig"
 )
+
+// logRetentionDays is how long log files are kept before trimLogs deletes them.
+const logRetentionDays = 7
+
+// trimLogs removes log files older than logRetentionDays. Inlined from the now-removed
+// pkg/db/db_local.TrimLogs, which trimmed both Postgres and plugin logs from the same
+// directory - this keeps trimming plugin (and any other) logs after the Postgres stack's removal.
+func trimLogs() {
+	fileLocation := filepaths.EnsureLogDir()
+	entries, err := os.ReadDir(fileLocation)
+	if err != nil {
+		log.Println("[TRACE] error listing log directory", err)
+		return
+	}
+	for _, entry := range entries {
+		fi, err := entry.Info()
+		if err != nil {
+			log.Printf("[TRACE] error reading file info of %s. continuing\n", entry.Name())
+			continue
+		}
+		fileName := fi.Name()
+		if filepath.Ext(fileName) != ".log" {
+			continue
+		}
+		age := time.Since(fi.ModTime()).Hours()
+		if age > logRetentionDays*24 {
+			logPath := filepath.Join(fileLocation, fileName)
+			if err := os.Remove(logPath); err != nil {
+				log.Printf("[TRACE] failed to delete log file %s\n", logPath)
+			}
+		}
+	}
+}
 
 const minimumDurationBetweenChecks = 24 * time.Hour
 
@@ -112,7 +145,7 @@ func (r *Runner) run(ctx context.Context) {
 	}
 
 	// remove log files older than 7 days
-	r.runJobAsync(ctx, func(_ context.Context) { db_local.TrimLogs() }, &waitGroup)
+	r.runJobAsync(ctx, func(_ context.Context) { trimLogs() }, &waitGroup)
 
 	// wait for all jobs to complete
 	waitGroup.Wait()

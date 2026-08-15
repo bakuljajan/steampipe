@@ -24,26 +24,25 @@ var commandMutex sync.Mutex
 // rootCmd represents the base command when called without any subcommands
 var rootCmd = &cobra.Command{
 	Use:   "steampipe [--version] [--help] COMMAND [args]",
-	Short: "Query cloud resources using SQL",
-	Long: `Steampipe: select * from cloud;
+	Short: "Read cloud resources directly from plugins over HTTP or the CLI",
+	Long: `Steampipe: read cloud resources directly from plugins, no database involved.
 
-Dynamically query APIs, code and more with SQL.
-Zero-ETL from 140+ data sources.
-	
+Read tables from 140+ data sources by talking to plugin processes directly.
+
 Common commands:
-	
-  # Interactive SQL query console
-  steampipe query
-	
+
   # Install a plugin from the hub - https://hub.steampipe.io
   steampipe plugin install aws
 
-  # Execute a defined SQL query
-  steampipe query "select * from aws_s3_bucket"
+  # Read a table directly from the CLI
+  steampipe table get aws_s3_bucket --connection aws
+
+  # Run a simple HTTP server exposing the same reads
+  steampipe api-server
 
   # Get help for a command
-  steampipe help query
-	
+  steampipe help table
+
 Documentation: https://steampipe.io/docs
  `,
 }
@@ -62,11 +61,9 @@ func InitCmd() {
 	// global flags
 	rootCmd.PersistentFlags().String(constants.ArgWorkspaceProfile, "default", "The workspace profile to use") // workspace profile profile is a global flag since install-dir(global) can be set through the workspace profile
 	rootCmd.PersistentFlags().String(constants.ArgInstallDir, defaultInstallDir, "Path to the Config Directory")
-	rootCmd.PersistentFlags().Bool(constants.ArgSchemaComments, true, "Include schema comments when importing connection schemas")
 
 	error_helpers.FailOnError(viper.BindPFlag(constants.ArgInstallDir, rootCmd.PersistentFlags().Lookup(constants.ArgInstallDir)))
 	error_helpers.FailOnError(viper.BindPFlag(constants.ArgWorkspaceProfile, rootCmd.PersistentFlags().Lookup(constants.ArgWorkspaceProfile)))
-	error_helpers.FailOnError(viper.BindPFlag(constants.ArgSchemaComments, rootCmd.PersistentFlags().Lookup(constants.ArgSchemaComments)))
 
 	AddCommands()
 
@@ -75,19 +72,9 @@ func InitCmd() {
 	rootCmd.CompletionOptions.DisableDefaultCmd = true
 	rootCmd.Flags().BoolP(constants.ArgHelp, "h", false, "Help for steampipe")
 
-	hideRootFlags(constants.ArgSchemaComments)
-
 	// tell OS to reclaim memory immediately
 	os.Setenv("GODEBUG", "madvdontneed=1")
 
-}
-
-func hideRootFlags(flags ...string) {
-	for _, flag := range flags {
-		if f := rootCmd.Flag(flag); f != nil {
-			f.Hidden = true
-		}
-	}
 }
 
 // AddCommands adds all subcommands to the root command.
@@ -102,12 +89,9 @@ func AddCommands() {
 	// explicitly initialise commands here rather than in init functions to allow us to handle errors from the config load
 	rootCmd.AddCommand(
 		pluginCmd(),
-		queryCmd(),
-		serviceCmd(),
 		apiServerCmd(),
 		tableCmd(),
 		generateCompletionScriptsCmd(),
-		pluginManagerCmd(),
 		loginCmd(),
 	)
 }
