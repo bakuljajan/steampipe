@@ -184,6 +184,7 @@ func setDefaultsFromEnv() {
 		constants.EnvMemoryMaxMb:           {[]string{pconstants.ArgMemoryMaxMb}, Int},
 		constants.EnvMemoryMaxMbPlugin:     {[]string{pconstants.ArgMemoryMaxMbPlugin}, Int},
 		constants.EnvPluginStartTimeout:    {[]string{pconstants.ArgPluginStartTimeout}, Int},
+		constants.EnvHTTPServerPort:        {[]string{constants.ArgHTTPPort}, Int},
 
 		// we need this value to go into different locations
 		constants.EnvCacheEnabled: {[]string{

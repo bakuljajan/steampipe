@@ -104,6 +104,8 @@ func AddCommands() {
 		pluginCmd(),
 		queryCmd(),
 		serviceCmd(),
+		apiServerCmd(),
+		tableCmd(),
 		generateCompletionScriptsCmd(),
 		pluginManagerCmd(),
 		loginCmd(),
